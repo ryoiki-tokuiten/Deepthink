@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 const OPENAI_COMPATIBLE_ENDPOINT_HEADER = 'x-openai-compatible-endpoint';
 const ROUTE = '/api/openai-compatible';
@@ -81,9 +82,14 @@ export async function handleOpenAICompatibleProxyRequest(
             if (!OMITTED_HEADERS.has(name.toLowerCase())) res.setHeader(name, value);
         }
 
-        if (upstream.body) Readable.fromWeb(upstream.body as any).pipe(res);
+        if (upstream.body) await pipeline(Readable.fromWeb(upstream.body as any), res);
         else res.end();
     } catch (error) {
+        if (res.headersSent) {
+            // the upstream stream failed after the response had started: nothing more can be sent
+            res.destroy();
+            return true;
+        }
         res.statusCode = 502;
         res.setHeader('content-type', 'application/json; charset=utf-8');
         res.setHeader('cache-control', 'no-store');
